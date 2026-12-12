@@ -222,26 +222,6 @@ text nested beneath them.")
 
 ;; Useful functions
 
-(defun slim-mark-block-exactly ()
-  "Mark the Slim block starting at the current line, and nothing more.
-Unlike `slim-mark-sexp', the mark is placed at the end of the block's
-last line rather than on the next line, so that a following sibling
-is not affected by `slim-reindent-region-by'.  Also handles a block
-whose last line has no trailing newline at the end of the buffer."
-  (let ((start (line-beginning-position)))
-    (slim-mark-sexp)
-    (let ((end (save-excursion
-                 (goto-char (mark))
-                 (let ((outside (and (> (line-beginning-position) start)
-                                     (<= (current-indentation)
-                                         (save-excursion (goto-char start)
-                                                         (current-indentation))))))
-                   (if outside
-                       (progn (forward-line -1) (end-of-line))
-                     (end-of-line)))
-                 (point))))
-      (set-mark end))))
-
 (defun slim-comment-block ()
   "Comment the current block of Slim code."
   (interactive)
@@ -252,7 +232,7 @@ whose last line has no trailing newline at the end of the buffer."
       (newline)
       (indent-to indent)
       (beginning-of-line)
-      (slim-mark-block-exactly)
+      (slim-mark-sexp-but-not-next-line)
       (slim-reindent-region-by slim-indent-offset))))
 
 (defun slim-uncomment-block ()
@@ -306,7 +286,13 @@ lines nested beneath it."
               while (and (not (eobp))
                          (not (bobp))
                          (> (current-indentation) indent)))
-        (back-to-indentation)
+        ;; When moving forward and the last line of the buffer has no
+        ;; trailing newline, `forward-line' leaves point at the end of
+        ;; that line.  Calling `back-to-indentation' there would move
+        ;; point back to the start of the line, leaving the last line
+        ;; outside the block.
+        (unless (and (> arg 0) (eobp) (not (bolp)))
+          (back-to-indentation))
         (setq arg (+ arg (if (> arg 0) -1 1)))))))
 
 (defun slim-backward-sexp (&optional arg)
@@ -448,16 +434,16 @@ The region's end is tracked with a marker and the lines are visited
 one by one, so the loop neither drifts past the end of the region when
 the buffer length changes nor re-matches the same line when the new
 indentation is column 0."
-  (let ((ci (current-indentation))
-        (bound (copy-marker (mark)))
-        (new-indent nil))
-    (setq new-indent (make-string (max 0 (+ ci n)) ?\s))
+  (let* ((ci (current-indentation))
+         (bound (copy-marker (mark)))
+         (old-indent (make-string ci ?\s))
+         (new-indent (make-string (max 0 (+ ci n)) ?\s)))
     (unwind-protect
         (save-excursion
           (beginning-of-line)
           (while (< (point) bound)
             (when (and (not (looking-at "[ \t]*$"))
-                       (looking-at (concat (make-string ci ?\s))))
+                       (looking-at old-indent))
               (replace-match new-indent))
             (forward-line 1)))
       (set-marker bound nil))))
